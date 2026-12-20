@@ -5,7 +5,7 @@ import threading
 
 from core.state import AppState
 from core.image_utils import process_local_image
-from core.metadata import get_metadata, SUPPORTED_AUDIO_EXTENSIONS
+from core.metadata import get_metadata, scan_audio_files, SUPPORTED_AUDIO_EXTENSIONS
 from ui.file_table import FileTable
 from ui.tag_editor import TagEditor
 from ui.artwork_dialog import ArtworkDialog
@@ -76,7 +76,11 @@ class SonicForgeApp:
             self.set_status,
             on_save_complete=self.on_save_complete
         )
-        self.file_table = FileTable(self.app_state, on_load_directory=self.load_directory)
+        self.file_table = FileTable(
+            self.app_state,
+            on_load_directory=self.load_directory,
+            on_toggle_subfolders=self.toggle_subfolders,
+        )
         self.tag_editor = TagEditor(
             self.app_state,
             on_fetch_artwork=self.artwork_dialog.open_for,
@@ -160,7 +164,13 @@ class SonicForgeApp:
             visible=False,
         )
 
-        self.convert_tab = ConvertTab(self.page, self.app_state, self.set_status, on_load_directory=self.load_directory)
+        self.convert_tab = ConvertTab(
+            self.page,
+            self.app_state,
+            self.set_status,
+            on_load_directory=self.load_directory,
+            on_toggle_subfolders=self.toggle_subfolders,
+        )
         self.convert_content = ft.Container(
             content=self.convert_tab,
             expand=True,
@@ -316,29 +326,49 @@ class SonicForgeApp:
         self.status_text.color = self.status_icon.color
         self.page.update()
 
+    def toggle_subfolders(self, include: bool):
+        """Toggles recursive subfolder scanning and reloads the current root folder if one is open."""
+        self.app_state.include_subfolders = bool(include)
+        if self.app_state.loaded_root_dir and os.path.isdir(self.app_state.loaded_root_dir):
+            self.load_directory_path(self.app_state.loaded_root_dir, recursive=self.app_state.include_subfolders, auto_fallback=False)
+        else:
+            self.app_state.notify()
+
     def load_directory(self, e):
-        """Loads all supported audio files from a user-selected directory (threaded to avoid UI freeze)."""
+        """Prompts the user for a directory and loads all supported audio files."""
         path = open_directory_dialog()
         if not path or not os.path.isdir(path):
             logger.debug("Directory selection cancelled or invalid.")
             return
+        self.load_directory_path(path, recursive=self.app_state.include_subfolders, auto_fallback=True)
 
-        logger.info(f"Loading directory: {path}")
-        self.set_status(f"Loading files from {path}")
+    def load_directory_path(self, path: str, recursive: bool = False, auto_fallback: bool = True):
+        """Loads supported audio files from *path* in a background thread."""
+        logger.info(f"Loading directory: {path} (recursive={recursive})")
+        self.set_status(f"Scanning {os.path.basename(path) or path}…")
 
         def _load():
             from concurrent.futures import ThreadPoolExecutor
-            p = Path(path)
-            audio_files = sorted(
-                f for f in p.iterdir()
-                if f.is_file() and f.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS
-            )
+
+            use_recursive = recursive
+            audio_files = scan_audio_files(path, recursive=use_recursive)
+
+            # If the user opened a parent folder (e.g. /Volumes/sd1 or an Artist folder) with no
+            # top-level audio files, automatically scan subfolders so it works seamlessly.
+            if not audio_files and not use_recursive and auto_fallback:
+                nested = scan_audio_files(path, recursive=True)
+                if nested:
+                    audio_files = nested
+                    use_recursive = True
+                    self.app_state.include_subfolders = True
 
             if not audio_files:
                 logger.warning("No supported audio files found in directory.")
+                self.app_state.load_files([], root_dir=path)
                 self.set_status("No supported audio files found in the selected directory.")
                 return
 
+            self.set_status(f"Loading metadata for {len(audio_files)} audio files…")
             logger.debug(f"Parsing metadata for {len(audio_files)} files in parallel.")
             with ThreadPoolExecutor() as executor:
                 metadata_results = list(executor.map(get_metadata, [str(f) for f in audio_files]))
@@ -347,8 +377,9 @@ class SonicForgeApp:
                 {'path': str(f), 'metadata': meta}
                 for f, meta in zip(audio_files, metadata_results)
             ]
-            self.app_state.load_files(files_data)
-            self.set_status(f"✓  Loaded {len(files_data)} audio files.")
+            self.app_state.load_files(files_data, root_dir=path)
+            suffix = " (including subfolders)" if use_recursive else ""
+            self.set_status(f"✓  Loaded {len(files_data)} audio files{suffix}.")
 
         threading.Thread(target=_load, daemon=True).start()
 

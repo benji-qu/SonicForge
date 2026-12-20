@@ -1,6 +1,7 @@
 import os
 import subprocess
-from typing import Dict, Any, Callable, Optional
+from functools import lru_cache
+from typing import Dict, Any, Callable, List, Optional
 from pathlib import Path
 import mutagen
 from mutagen.easyid3 import EasyID3
@@ -16,6 +17,33 @@ from core.metadata import (
     write_metadata_to_m4a,
     write_metadata_to_id3_container,
 )
+
+
+@lru_cache(maxsize=1)
+def has_ffmpeg_encoder(encoder_name: str) -> bool:
+    """Checks whether the active ffmpeg binary supports the given encoder."""
+    try:
+        res = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-encoders"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[1] == encoder_name:
+                    return True
+    except Exception as e:
+        logger.debug(f"Could not probe ffmpeg encoders: {e}")
+    return False
+
+
+def get_ogg_encoder_args(q_val: str = "6") -> List[str]:
+    """Returns ffmpeg arguments for OGG Vorbis encoding, falling back to native vorbis if libvorbis is absent."""
+    if has_ffmpeg_encoder("libvorbis"):
+        return ["-c:a", "libvorbis", "-q:a", q_val]
+    return ["-c:a", "vorbis", "-strict", "-2", "-q:a", q_val]
 
 def transcode_file(
     input_path: str,
@@ -46,12 +74,18 @@ def transcode_file(
     base_name = Path(input_path).stem
     ext = f".{target_format.lower()}"
     output_path = os.path.join(output_dir, f"{base_name}{ext}")
+    same_path = os.path.abspath(output_path) == os.path.abspath(input_path)
+    ffmpeg_output_path = (
+        os.path.join(output_dir, f".{base_name}.tmp{ext}") if same_path else output_path
+    )
     
     if progress_callback:
         progress_callback(f"Transcoding {base_name} to {target_format.upper()}…")
         
-    # Build standard quality mappings to ffmpeg command
-    cmd = ['ffmpeg', '-y', '-i', input_path]
+    # Build standard quality mappings to ffmpeg command.
+    # Always pass -vn so embedded cover art (attached_pic video streams) does not break
+    # audio-only containers like OGG/M4A/WAV; cover art is cleanly re-injected via mutagen below.
+    cmd = ['ffmpeg', '-y', '-i', input_path, '-vn']
     
     if target_format == 'mp3':
         # Strip trailing 'k' or 'kbps' to standardise to '320k', '256k', etc.
@@ -71,7 +105,7 @@ def transcode_file(
             q_val = quality[1:]
         elif quality.isdigit():
             q_val = quality
-        cmd += ['-c:a', 'libvorbis', '-q:a', q_val]
+        cmd += get_ogg_encoder_args(q_val)
     elif target_format == 'flac':
         cmd += ['-c:a', 'flac']
     elif target_format == 'wav':
@@ -79,10 +113,22 @@ def transcode_file(
     else:
         raise ValueError(f"Unsupported target format: {target_format}")
         
-    cmd.append(output_path)
+    cmd.append(ffmpeg_output_path)
     
     logger.debug(f"Running transcode command: {' '.join(cmd)}")
-    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+    proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        if same_path and os.path.exists(ffmpeg_output_path):
+            try:
+                os.remove(ffmpeg_output_path)
+            except OSError:
+                pass
+        err_lines = [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
+        detail = err_lines[-1] if err_lines else f"exit status {proc.returncode}"
+        raise RuntimeError(f"FFmpeg failed ({detail})")
+
+    if same_path:
+        os.replace(ffmpeg_output_path, output_path)
     
     if progress_callback:
         progress_callback(f"Writing metadata to {base_name}{ext}…")

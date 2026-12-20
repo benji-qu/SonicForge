@@ -17,17 +17,19 @@ class ConvertTab(ft.Row):
     UI Tab Component for transcoding audio files to different formats.
     """
 
-    def __init__(self, page: ft.Page, app_state: AppState, set_status: Any, on_load_directory: Any = None):
+    def __init__(self, page: ft.Page, app_state: AppState, set_status: Any, on_load_directory: Any = None, on_toggle_subfolders: Any = None):
         super().__init__(expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH, spacing=16)
         self.page_ref = page
         self.app_state = app_state
         self.set_status = set_status
         self.on_load_directory = on_load_directory
+        self.on_toggle_subfolders = on_toggle_subfolders
 
         # Internal state
         self.source_files: List[Dict[str, Any]] = []
         self.file_checkboxes: List[ft.Checkbox] = []
         self.ignore_state_change = False
+        self._last_auto_output_dir: str = ""
 
         # Register state listener
         self.app_state.add_listener(self.on_state_change)
@@ -131,6 +133,20 @@ class ConvertTab(ft.Row):
             spacing=4,
         )
 
+        self.preserve_structure_checkbox = ft.Checkbox(
+            label="Preserve Subfolder Structure",
+            label_style=ft.TextStyle(size=11, color=T.MUTED),
+            value=True,
+            fill_color=T.PRIMARY,
+        )
+
+        self.skip_existing_checkbox = ft.Checkbox(
+            label="Skip Existing Files",
+            label_style=ft.TextStyle(size=11, color=T.MUTED),
+            value=True,
+            fill_color=T.PRIMARY,
+        )
+
         left_column = ft.Column(
             [
                 T.card(
@@ -154,8 +170,16 @@ class ConvertTab(ft.Row):
                         [
                             ft.Text("Output Directory", size=14, weight=ft.FontWeight.BOLD, color=T.TEXT),
                             select_output_row,
+                            ft.Row(
+                                [
+                                    self.preserve_structure_checkbox,
+                                    self.skip_existing_checkbox,
+                                ],
+                                spacing=16,
+                                wrap=True,
+                            ),
                         ],
-                        spacing=10,
+                        spacing=8,
                     ),
                     padding=16,
                 ),
@@ -199,6 +223,14 @@ class ConvertTab(ft.Row):
             fill_color=T.PRIMARY,
         )
 
+        self.subfolders_checkbox = ft.Checkbox(
+            label="Include Subfolders",
+            label_style=ft.TextStyle(size=11, color=T.MUTED),
+            value=self.app_state.include_subfolders,
+            on_change=lambda e: self.on_toggle_subfolders(bool(e.control.value)) if self.on_toggle_subfolders else None,
+            fill_color=T.PRIMARY,
+        )
+
         self.files_list = ft.ListView(
             spacing=8,
             expand=True
@@ -231,7 +263,10 @@ class ConvertTab(ft.Row):
                                 spacing=12,
                             ),
                             ft.Divider(height=1, color=T.BORDER),
-                            ft.Row([self.select_all_checkbox], alignment=ft.MainAxisAlignment.START),
+                            ft.Row(
+                                [self.select_all_checkbox, self.subfolders_checkbox],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            ),
                             ft.Container(
                                 content=self.files_list,
                                 bgcolor=T.BG,
@@ -323,6 +358,7 @@ class ConvertTab(ft.Row):
     def load_from_state(self):
         """Loads and pre-selects files from AppState."""
         self.source_files = list(self.app_state.current_files)
+        self.subfolders_checkbox.value = self.app_state.include_subfolders
         self.file_checkboxes.clear()
         self.files_list.controls.clear()
 
@@ -368,16 +404,19 @@ class ConvertTab(ft.Row):
             )
             return
 
-        # Album title summary
+        # Album / library root summary
         first_file = self.source_files[0]
-        parent_dir = os.path.dirname(first_file['path'])
+        parent_dir = self.app_state.loaded_root_dir or os.path.dirname(first_file['path'])
         
-        # Set default output directory to a Converted subdirectory in parent
-        if not self.output_dir_field.value:
-            self.output_dir_field.value = os.path.join(parent_dir, "Converted")
+        # Set default output directory to a Converted subdirectory in parent,
+        # updating automatically whenever the user loads a new folder (unless they chose a custom path).
+        auto_dir = os.path.join(parent_dir, "Converted")
+        if not self.output_dir_field.value or self.output_dir_field.value == self._last_auto_output_dir:
+            self.output_dir_field.value = auto_dir
+            self._last_auto_output_dir = auto_dir
 
         self.right_header_text.value = f"Source Workspace ({len(self.source_files)} files)"
-        self.right_subtitle_text.value = f"Loaded from: {os.path.basename(parent_dir)}"
+        self.right_subtitle_text.value = f"Loaded from: {os.path.basename(parent_dir) or parent_dir}"
 
         # Build list cards
         selected_indices = self.app_state.selected_file_indices
@@ -386,6 +425,11 @@ class ConvertTab(ft.Row):
             file_path = f_data['path']
             filename = os.path.basename(file_path)
             orig_ext = Path(file_path).suffix.upper().replace('.', '')
+            try:
+                rel_folder = os.path.relpath(os.path.dirname(file_path), parent_dir)
+                display_folder = os.path.dirname(file_path) if rel_folder == "." else rel_folder
+            except ValueError:
+                display_folder = os.path.dirname(file_path)
 
             # If specific files are selected in the main tab, precheck only those
             is_checked = True
@@ -407,7 +451,7 @@ class ConvertTab(ft.Row):
                         ft.Column(
                             [
                                 ft.Text(filename, color=T.TEXT, size=12, weight=ft.FontWeight.W_500, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
-                                ft.Text(os.path.dirname(file_path), color=T.MUTED, size=9, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ft.Text(display_folder, color=T.MUTED, size=9, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
                             ],
                             spacing=2,
                             expand=True,
@@ -455,6 +499,9 @@ class ConvertTab(ft.Row):
 
         target_format = self.format_dropdown.value
         quality = self.quality_dropdown.value
+        preserve_structure = bool(self.preserve_structure_checkbox.value)
+        skip_existing = bool(self.skip_existing_checkbox.value)
+        root_dir = self.app_state.loaded_root_dir or os.path.dirname(selected_files[0]['path'])
 
         # Lock UI controls
         self.convert_btn.disabled = True
@@ -467,6 +514,7 @@ class ConvertTab(ft.Row):
 
         def run():
             success_count = 0
+            skipped_count = 0
             error_count = 0
             completed_count = 0
             total_source_size = 0
@@ -482,6 +530,8 @@ class ConvertTab(ft.Row):
                 color = T.TEXT
                 if "✓" in msg:
                     color = T.SUCCESS
+                elif "⏭" in msg:
+                    color = T.MUTED
                 elif "⚠️" in msg or "❌" in msg:
                     color = ft.Colors.RED_400
                 with lock:
@@ -491,18 +541,35 @@ class ConvertTab(ft.Row):
                     self.page_ref.update()
 
             def _convert_one(f_data: Dict[str, Any]):
-                nonlocal success_count, error_count, completed_count, total_source_size, total_output_size
+                nonlocal success_count, skipped_count, error_count, completed_count, total_source_size, total_output_size
                 file_path = f_data['path']
                 filename = os.path.basename(file_path)
 
                 try:
+                    # Compute per-file output directory (mirroring Artist/Album subfolder hierarchy if enabled)
+                    target_dir = output_dir
+                    if preserve_structure and root_dir:
+                        try:
+                            rel_dir = os.path.relpath(os.path.dirname(file_path), root_dir)
+                            if rel_dir and rel_dir != "." and not rel_dir.startswith(".."):
+                                target_dir = os.path.join(output_dir, rel_dir)
+                        except ValueError:
+                            pass
+
+                    expected_out = os.path.join(target_dir, f"{Path(file_path).stem}.{target_format.lower()}")
+                    if skip_existing and os.path.exists(expected_out) and os.path.abspath(expected_out) != os.path.abspath(file_path):
+                        log_callback(f"⏭ Skipped (already exists): {os.path.basename(expected_out)}")
+                        with lock:
+                            skipped_count += 1
+                        return
+
                     # Get metadata tags & cover art (fallback to selected_cover_art_bytes if None)
                     metadata = f_data.get('metadata', {})
                     cover_art = metadata.get('cover_art') or self.app_state.selected_cover_art_bytes
 
                     out_path = transcode_file(
                         input_path=file_path,
-                        output_dir=output_dir,
+                        output_dir=target_dir,
                         target_format=target_format,
                         quality=quality,
                         metadata=metadata,
@@ -536,8 +603,9 @@ class ConvertTab(ft.Row):
                 list(executor.map(_convert_one, selected_files))
 
             # End State
+            skip_note = f", Skipped: {skipped_count}" if skipped_count else ""
             self.console_log.controls.append(
-                ft.Text(f"✓ Transcoding finished. Successful: {success_count}, Failed: {error_count}", color=T.SUCCESS if error_count == 0 else ft.Colors.ORANGE_400, size=11, weight=ft.FontWeight.BOLD)
+                ft.Text(f"✓ Transcoding finished. Successful: {success_count}{skip_note}, Failed: {error_count}", color=T.SUCCESS if error_count == 0 else ft.Colors.ORANGE_400, size=11, weight=ft.FontWeight.BOLD)
             )
             
             if success_count > 0 and total_source_size > 0:
@@ -572,7 +640,7 @@ class ConvertTab(ft.Row):
             self.convert_btn.disabled = False
             self.convert_btn.content.controls[1].value = "Start Batch Transcode"
             self.progress_bar.visible = False
-            self.open_output_btn.visible = success_count > 0
+            self.open_output_btn.visible = (success_count + skipped_count) > 0
             self.page_ref.update()
 
         threading.Thread(target=run, daemon=True).start()

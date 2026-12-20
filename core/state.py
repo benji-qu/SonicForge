@@ -9,6 +9,8 @@ class AppState:
     """
     def __init__(self):
         self.current_files: List[Dict[str, Any]] = []
+        self.loaded_root_dir: str = ""
+        self.include_subfolders: bool = False
         self.selected_file_indices: Set[int] = set()
         self.selected_cover_art_bytes: Optional[bytes] = None
         self.listeners: List[Callable[[], None]] = []
@@ -32,14 +34,17 @@ class AppState:
             except Exception as e:
                 logger.error(f"Error in state listener: {e}", exc_info=True)
             
-    def load_files(self, files: List[Dict[str, Any]]):
+    def load_files(self, files: List[Dict[str, Any]], root_dir: Optional[str] = None):
         """
         Loads a new batch of files into state, clearing existing selections.
         
         Args:
             files: A list of dictionaries containing file paths and metadata.
+            root_dir: Optional root directory that was scanned.
         """
         self.current_files = files
+        if root_dir is not None:
+            self.loaded_root_dir = root_dir
         self.selected_file_indices.clear()
         self.selected_cover_art_bytes = None
         self.last_selected_index = None

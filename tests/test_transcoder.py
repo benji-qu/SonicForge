@@ -8,6 +8,7 @@ from core.transcoder import transcode_file, inject_metadata
 @patch('core.transcoder.inject_metadata')
 @patch('core.transcoder.os.makedirs')
 def test_transcode_file_mp3(mock_makedirs, mock_inject, mock_run):
+    mock_run.return_value = MagicMock(returncode=0, stderr="")
     metadata = {'title': 'Song A', 'artist': 'Artist A'}
     
     output_path = transcode_file(
@@ -22,12 +23,13 @@ def test_transcode_file_mp3(mock_makedirs, mock_inject, mock_run):
     # Verify directory was created
     mock_makedirs.assert_called_once_with('/dest', exist_ok=True)
     
-    # Verify FFmpeg was invoked with correct MP3 arguments
+    # Verify FFmpeg was invoked with correct MP3 arguments and -vn
     mock_run.assert_called_once()
     args = mock_run.call_args[0][0]
     assert 'ffmpeg' in args
     assert '-i' in args
     assert '/src/song.flac' in args
+    assert '-vn' in args
     assert '-c:a' in args
     assert 'libmp3lame' in args
     assert '-b:a' in args
@@ -44,10 +46,12 @@ def test_transcode_file_mp3(mock_makedirs, mock_inject, mock_run):
     assert output_path == os.path.join('/dest', 'song.mp3')
 
 
+@patch('core.transcoder.has_ffmpeg_encoder', return_value=True)
 @patch('core.transcoder.subprocess.run')
 @patch('core.transcoder.inject_metadata')
 @patch('core.transcoder.os.makedirs')
-def test_transcode_file_ogg(mock_makedirs, mock_inject, mock_run):
+def test_transcode_file_ogg(mock_makedirs, mock_inject, mock_run, mock_has_enc):
+    mock_run.return_value = MagicMock(returncode=0, stderr="")
     metadata = {'title': 'Song B'}
     
     output_path = transcode_file(
@@ -61,7 +65,36 @@ def test_transcode_file_ogg(mock_makedirs, mock_inject, mock_run):
     
     mock_run.assert_called_once()
     args = mock_run.call_args[0][0]
+    assert '-vn' in args
     assert 'libvorbis' in args
+    assert '-q:a' in args
+    assert '8' in args
+    assert args[-1] == os.path.join('/dest', 'song.ogg')
+
+
+@patch('core.transcoder.has_ffmpeg_encoder', return_value=False)
+@patch('core.transcoder.subprocess.run')
+@patch('core.transcoder.inject_metadata')
+@patch('core.transcoder.os.makedirs')
+def test_transcode_file_ogg_native_vorbis_fallback(mock_makedirs, mock_inject, mock_run, mock_has_enc):
+    mock_run.return_value = MagicMock(returncode=0, stderr="")
+    metadata = {'title': 'Song B'}
+
+    output_path = transcode_file(
+        input_path='/src/song.flac',
+        output_dir='/dest',
+        target_format='ogg',
+        quality='q8',
+        metadata=metadata,
+        cover_art=None
+    )
+
+    mock_run.assert_called_once()
+    args = mock_run.call_args[0][0]
+    assert '-vn' in args
+    assert 'vorbis' in args
+    assert '-strict' in args
+    assert '-2' in args
     assert '-q:a' in args
     assert '8' in args
     assert args[-1] == os.path.join('/dest', 'song.ogg')
@@ -71,6 +104,7 @@ def test_transcode_file_ogg(mock_makedirs, mock_inject, mock_run):
 @patch('core.transcoder.inject_metadata')
 @patch('core.transcoder.os.makedirs')
 def test_transcode_file_wav(mock_makedirs, mock_inject, mock_run):
+    mock_run.return_value = MagicMock(returncode=0, stderr="")
     output_path = transcode_file(
         input_path='/src/song.flac',
         output_dir='/dest',
@@ -82,6 +116,7 @@ def test_transcode_file_wav(mock_makedirs, mock_inject, mock_run):
     
     mock_run.assert_called_once()
     args = mock_run.call_args[0][0]
+    assert '-vn' in args
     assert 'pcm_s16le' in args
     assert args[-1] == os.path.join('/dest', 'song.wav')
 

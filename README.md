@@ -87,6 +87,29 @@ python3 main.py
 
 ---
 
+## 💻 Command-Line Interface (CLI)
+
+SonicForge also includes a CLI (`cli.py`) that works from source or directly through the packaged `.app` binary:
+
+```bash
+# Batch convert a nested music library to OGG q8 (preserving Artist/Album folders, resuming automatically)
+python3 cli.py convert /Volumes/sd1 --to ogg --quality q8 --out ~/Music/SonicForge_OGG -r
+
+# Split a CUE sheet into FLAC or MP3 tracks
+python3 cli.py split "Album.cue" --format flac --out "Split Tracks"
+
+# Inspect or update tags
+python3 cli.py tags "01 - Track.flac"
+python3 cli.py tags "01 - Track.flac" --set artist="Accept" --set date="1983"
+```
+
+You can also invoke it via `main.py` or the macOS app bundle:
+```bash
+/Applications/SonicForge.app/Contents/MacOS/SonicForge convert /Volumes/sd1 --to ogg --quality q8 -r
+```
+
+---
+
 ## 📦 Packaging a Standalone macOS `.app`
 
 SonicForge includes a custom PyInstaller specification (`SonicForge.spec`) that bundles Python, Flet, `ffmpeg`, and all required dynamic libraries into a self-contained `dist/SonicForge.app` with zero external dependencies:

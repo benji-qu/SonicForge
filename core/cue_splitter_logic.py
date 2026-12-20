@@ -12,6 +12,7 @@ from core.metadata import (
     save_metadata_to_flac,
     write_metadata_to_ogg,
 )
+from core.transcoder import get_ogg_encoder_args
 import utils.paths  # Ensure PATH includes Homebrew/local binaries
 
 def split_cue_audio(
@@ -78,18 +79,19 @@ def split_cue_audio(
         start_time = track['start_time']
         end_time = track['end_time']
         
-        # Slice track via FFmpeg (place -ss before -i for fast seektable-based input seeking)
-        cmd = ['ffmpeg', '-y', '-ss', str(start_time), '-i', input_flac]
+        # Slice track via FFmpeg (place -ss before -i for fast seektable-based input seeking;
+        # always pass -vn so embedded cover art does not break audio-only containers).
+        cmd = ['ffmpeg', '-y', '-ss', str(start_time), '-i', input_flac, '-vn']
         if end_time is not None:
             duration = end_time - start_time
             cmd += ['-t', str(duration)]
         
         if fmt == "ogg":
-            cmd += ['-c:a', 'libvorbis', '-q:a', '6', output_path]
+            cmd += get_ogg_encoder_args("6") + [output_path]
         elif fmt == "mp3":
             cmd += ['-c:a', 'libmp3lame', '-b:a', '320k', output_path]
         elif fmt == "m4a":
-            cmd += ['-vn', '-c:a', 'aac', '-b:a', '256k', output_path]
+            cmd += ['-c:a', 'aac', '-b:a', '256k', output_path]
         elif fmt == "wav":
             cmd += ['-c:a', 'pcm_s16le', output_path]
         else:
@@ -97,7 +99,11 @@ def split_cue_audio(
         
         try:
             logger.debug(f"Running ffmpeg command: {' '.join(cmd)}")
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=True)
+            proc = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            if proc.returncode != 0:
+                err_lines = [line.strip() for line in (proc.stderr or "").splitlines() if line.strip()]
+                detail = err_lines[-1] if err_lines else f"exit status {proc.returncode}"
+                raise RuntimeError(f"FFmpeg failed ({detail})")
             
             # Inject tags and cover art directly into the split track
             if fmt == "ogg":

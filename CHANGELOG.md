@@ -1,5 +1,29 @@
 # Changelog
 
+## [v1.5.1] - 2026-12-20
+
+### Added
+- **Command-Line Interface (`cli.py`)**:
+  - Added `convert`, `split`, and `tags` CLI subcommands usable via `python3 cli.py ...`, `python3 main.py ...`, or `/Applications/SonicForge.app/Contents/MacOS/SonicForge ...`.
+  - Supports recursive folder scanning, subfolder mirroring, resumable skip-existing mode, custom worker counts, live progress bar, and final space-saving summary.
+- **Recursive Subfolder & Library Support**:
+  - Added [`scan_audio_files`](core/metadata.py) to recursively scan nested `Artist/Album/` hierarchies while skipping hidden/AppleDouble files (`.Spotlight-V100`, `.Trashes`, `._*`), `System Volume Information`, unreadable system folders, and nested `Converted/` directories.
+  - Added **Include Subfolders** checkboxes to both the **Tags** ([`ui/file_table.py`](ui/file_table.py)) and **Convert** ([`ui/convert_tab.py`](ui/convert_tab.py)) tabs, with automatic recursive fallback when opening a parent folder containing no top-level audio files.
+  - Added **Preserve Subfolder Structure** (mirrors `Artist/Album` paths into the output folder) and **Skip Existing Files** (resumable batch conversion) options in the **Convert** tab.
+  - Added `loaded_root_dir` and `include_subfolders` tracking to [`AppState`](core/state.py).
+
+### Fixed & Optimized
+- **OGG Vorbis Transcoding Fixes** ([`core/transcoder.py`](core/transcoder.py), [`core/cue_splitter_logic.py`](core/cue_splitter_logic.py)):
+  - Always pass `-vn` to FFmpeg so embedded cover art (`attached_pic` video streams) no longer breaks audio-only containers like OGG/M4A/WAV (cover art is cleanly re-injected via `mutagen`).
+  - Added [`has_ffmpeg_encoder`](core/transcoder.py) and [`get_ogg_encoder_args`](core/transcoder.py) to automatically use `libvorbis` when available and fall back to FFmpeg's built-in `-c:a vorbis -strict -2` encoder when `libvorbis` is absent.
+  - Surface FFmpeg `stderr` error details on failure instead of only showing an exit code.
+- **OGG Metadata & Cover Art Compatibility** ([`core/metadata.py`](core/metadata.py)):
+  - Populate actual image `width`, `height`, and bit `depth` in `METADATA_BLOCK_PICTURE` via Pillow so hardware audio players display embedded cover art reliably.
+  - Skip only individual unsupported Vorbis tag keys instead of aborting the entire tag and cover art write.
+- **Converter Safety & Output Path Fixes** ([`core/transcoder.py`](core/transcoder.py), [`ui/convert_tab.py`](ui/convert_tab.py)):
+  - Prevented in-place truncation when `output_path` matches `input_path` by encoding to a sibling `.tmp` file and atomically replacing on success.
+  - Fixed stale default `Output Directory` when switching albums (tracks `_last_auto_output_dir` while preserving custom user-selected paths).
+
 ## [v1.5.0] - 2026-11-09
 
 ### Added

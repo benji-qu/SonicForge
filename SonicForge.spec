@@ -63,7 +63,7 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'SonicForge',
         'CFBundleDisplayName': 'SonicForge',
-        'CFBundleShortVersionString': '1.5.0',
+        'CFBundleShortVersionString': '1.5.1',
         'NSHighResolutionCapable': True,
         'LSUIElement': True,
     },

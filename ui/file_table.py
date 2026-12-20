@@ -58,15 +58,24 @@ class FileTable(ft.Row):
     UI Component displaying a sortable, filterable, selectable data table of audio files.
     """
 
-    def __init__(self, app_state: AppState, on_load_directory: ft.ControlEvent):
+    def __init__(self, app_state: AppState, on_load_directory: ft.ControlEvent, on_toggle_subfolders=None):
         super().__init__(expand=True, vertical_alignment=ft.CrossAxisAlignment.STRETCH)
         self.app_state = app_state
         self.on_load_directory = on_load_directory
+        self.on_toggle_subfolders = on_toggle_subfolders
         self.app_state.add_listener(self.update_ui)
 
         self.filter_query: str = ""
         self.sort_col_idx: int = 0
         self.sort_asc: bool = True
+
+        self.subfolders_checkbox = ft.Checkbox(
+            label="Subfolders",
+            label_style=ft.TextStyle(size=11, color=T.MUTED),
+            value=self.app_state.include_subfolders,
+            fill_color=T.PRIMARY,
+            on_change=lambda e: self.on_toggle_subfolders(bool(e.control.value)) if self.on_toggle_subfolders else None,
+        )
 
         # ── Search / Filter Input ──────────────────────────────────────────────
         self.search_input = ft.TextField(
@@ -179,6 +188,7 @@ class FileTable(ft.Row):
                 ),
                 ft.Row(
                     [
+                        self.subfolders_checkbox,
                         self.search_input,
                         ft.OutlinedButton(
                             "Open Folder (⌘O)",
@@ -254,8 +264,10 @@ class FileTable(ft.Row):
 
     def handle_reveal_folder(self, e):
         """Opens the currently loaded folder in Finder."""
-        if self.app_state.current_files:
-            folder = os.path.dirname(self.app_state.current_files[0]['path'])
+        folder = self.app_state.loaded_root_dir or (
+            os.path.dirname(self.app_state.current_files[0]['path']) if self.app_state.current_files else ""
+        )
+        if folder:
             reveal_in_finder(folder)
 
     def handle_filter_change(self, e):
@@ -370,6 +382,7 @@ class FileTable(ft.Row):
     def update_ui(self):
         """Synchronizes the DataRow configurations with the global AppState."""
         self.visible = True
+        self.subfolders_checkbox.value = self.app_state.include_subfolders
 
         if len(self.app_state.current_files) == 0:
             self.controls = [self.onboarding_card]
@@ -382,7 +395,7 @@ class FileTable(ft.Row):
         self.controls = [self.table_card]
 
         try:
-            folder_path = os.path.dirname(self.app_state.current_files[0]['path'])
+            folder_path = self.app_state.loaded_root_dir or os.path.dirname(self.app_state.current_files[0]['path'])
             self.folder_label.value = os.path.basename(folder_path) or folder_path
             self.folder_label.tooltip = folder_path
 

@@ -5,6 +5,7 @@ from mutagen.easyid3 import EasyID3
 from mutagen.id3 import ID3, APIC, TIT2, TPE1, TALB, TDRC, TRCK, TCON
 from mutagen.mp4 import MP4, MP4Cover
 import base64
+import os
 from pathlib import Path
 from typing import Dict, Any, Optional
 
@@ -26,6 +27,58 @@ SUPPORTED_AUDIO_EXTENSIONS = {
     ".ape",
     ".wma",
 }
+
+_IGNORED_DIR_NAMES = {
+    "system volume information",
+    "$recycle.bin",
+    "__macosx",
+}
+
+
+def scan_audio_files(root_dir: str, recursive: bool = False, skip_converted: bool = True) -> list[Path]:
+    """
+    Discovers supported audio files in *root_dir*.
+
+    Skips hidden files/directories (e.g. `.Spotlight-V100`, `.Trashes`, macOS `._*`
+    AppleDouble files on SD cards) and system directories (`System Volume Information`).
+    When *recursive* is True, also skips nested `Converted` output folders by default
+    so re-scanning a library does not pick up already-transcoded outputs.
+    """
+    root = Path(root_dir)
+    if not root.is_dir():
+        return []
+
+    found: list[Path] = []
+    if not recursive:
+        try:
+            for entry in root.iterdir():
+                if entry.name.startswith("."):
+                    continue
+                if entry.is_file() and entry.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS:
+                    found.append(entry)
+        except PermissionError:
+            pass
+        return sorted(found, key=lambda p: str(p).lower())
+
+    def _on_walk_error(err: OSError):
+        logger.debug(f"Skipping unreadable directory during scan: {err}")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=_on_walk_error):
+        # Prune hidden, system, and optional Converted directories in-place
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if not d.startswith(".")
+            and d.lower() not in _IGNORED_DIR_NAMES
+            and not (skip_converted and d.lower() == "converted")
+        )
+        for fname in filenames:
+            if fname.startswith("."):
+                continue
+            p = Path(dirpath) / fname
+            if p.suffix.lower() in SUPPORTED_AUDIO_EXTENSIONS:
+                found.append(p)
+
+    return sorted(found, key=lambda p: str(p).lower())
 
 # Mapping from raw ID3 / MP4 / ASF tag keys to standard SonicForge keys
 _KEY_ALIASES = {
@@ -197,7 +250,10 @@ def write_metadata_to_ogg(ogg_path: str, tags: Dict[str, Any], cover_art: Option
         for key, value in tags.items():
             if key.lower() == 'cover_art':
                 continue
-            audio[key] = str(value)
+            try:
+                audio[key] = str(value)
+            except Exception as key_err:
+                logger.debug(f"Skipping unsupported OGG tag key {key!r}: {key_err}")
             
         if cover_art:
             pic = Picture()
@@ -205,6 +261,14 @@ def write_metadata_to_ogg(ogg_path: str, tags: Dict[str, Any], cover_art: Option
             pic.mime = "image/jpeg"
             if cover_art.startswith(b'\x89PNG'):
                 pic.mime = "image/png"
+            try:
+                import io
+                from PIL import Image
+                with Image.open(io.BytesIO(cover_art)) as im:
+                    pic.width, pic.height = im.size
+                    pic.depth = 32 if im.mode == "RGBA" else 24
+            except Exception:
+                pass
                 
             pic.desc = "Cover"
             pic.data = cover_art

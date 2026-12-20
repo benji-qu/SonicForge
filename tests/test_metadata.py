@@ -99,3 +99,33 @@ def test_save_metadata_dispatch(mock_flac, mock_ogg, mock_m4a, mock_mp3):
     mock_mp3.assert_called_once_with('d.mp3', tags, b'img')
 
 
+def test_scan_audio_files_recursive_and_filters(tmp_path):
+    from core.metadata import scan_audio_files
+
+    # Create SD-card-style Artist/Album structure plus system/hidden/Converted noise
+    album1 = tmp_path / "The Night Flight Orchestra" / "Aeromantic"
+    album2 = tmp_path / "The Mamas And The Papas" / "The Masters Collection"
+    sys_dir = tmp_path / "System Volume Information"
+    dot_dir = tmp_path / ".Spotlight-V100"
+    conv_dir = tmp_path / "Converted" / "The Night Flight Orchestra" / "Aeromantic"
+
+    for d in (album1, album2, sys_dir, dot_dir, conv_dir):
+        d.mkdir(parents=True)
+
+    f1 = album1 / "01 Servants Of The Air.flac"
+    f2 = album2 / "01 Dedicated.flac"
+    apple_double = album1 / "._01 Servants Of The Air.flac"
+    sys_file = sys_dir / "IndexerVolumeGuid"
+    conv_file = conv_dir / "01 Servants Of The Air.ogg"
+    for f in (f1, f2, apple_double, sys_file, conv_file):
+        f.write_bytes(b"dummy")
+
+    # Non-recursive scan at root finds nothing
+    assert scan_audio_files(str(tmp_path), recursive=False) == []
+
+    # Recursive scan finds only real audio files in Artist/Album, skipping hidden/system/Converted
+    found = scan_audio_files(str(tmp_path), recursive=True)
+    assert found == sorted([f1, f2], key=lambda p: str(p).lower())
+
+
+
